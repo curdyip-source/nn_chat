@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -43,6 +43,9 @@ class ProductCreatePayload(BaseModel):
 
 class ProductMatchPayload(BaseModel):
     names: list[str] = Field(min_length=1, max_length=2000)
+    # price — только прайс CL (без владельца); user — только созданные людьми.
+    # Пусто — весь каталог, как при импорте в заказ.
+    source: Optional[Literal["price", "user"]] = None
 
 
 class ProductUpdatePayload(BaseModel):

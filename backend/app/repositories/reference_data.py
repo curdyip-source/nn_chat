@@ -122,15 +122,19 @@ class ProductRepository:
     def get_by_article(self, product_article: str) -> Product | None:
         return self.db.query(Product).options(joinedload(Product.owner)).filter(Product.product_article == product_article).first()
 
-    def find_by_exact_name(self, product_name: str) -> list[Product]:
+    def find_by_exact_name(self, product_name: str, *, source: str | None = None) -> list[Product]:
         normalized = product_name.strip().lower()
-        return (
+        query = (
             self.db.query(Product)
             .options(joinedload(Product.owner))
             .filter(func.lower(func.trim(Product.product_name)) == normalized)
-            .order_by(Product.product_id)
-            .all()
         )
+        # Тот же признак, что в list(): CL без владельца, ручные — с владельцем.
+        if source == "price":
+            query = query.filter(Product.product_owner_user_id.is_(None))
+        elif source == "user":
+            query = query.filter(Product.product_owner_user_id.isnot(None))
+        return query.order_by(Product.product_id).all()
 
     def list(self, *, search: str | None = None, page: int = 1, page_size: int = 20, sort_by: str = "product_id", sort_order: str = "desc", source: str | None = None) -> tuple[list[Product], int]:
         query = self.db.query(Product).options(joinedload(Product.owner))

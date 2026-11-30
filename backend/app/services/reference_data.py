@@ -490,10 +490,12 @@ class ReferenceDataService:
             "filters": {"search": search, "sort_by": sort_by, "sort_order": sort_order, "source": source},
         }
 
-    def match_products_by_name(self, names: list[str]) -> dict:
+    def match_products_by_name(self, names: list[str], *, source: str | None = None) -> dict:
         # Сопоставление списка наименований с номенклатурой (для импорта документа в заказ).
         # Точное совпадение по имени -> matched; несколько точных -> candidates;
         # ни одного -> подсказки по подстроке (candidates), matched=None.
+        # source=price — только прайс CL: одноимённая позиция, заведённая человеком,
+        # не делает совпадение неоднозначным (заказ с сайта матчится только по CL).
         self.ensure_seed_data()
         # Свежая номенклатура — из nn_vla: до-заносим позиции под импортируемые имена,
         # чтобы матч по имени находил их (иначе «N позиций не найдено» из-за старого каталога).
@@ -504,13 +506,13 @@ class ReferenceDataService:
             if not name:
                 results.append({"query": raw, "matched": None, "candidates": []})
                 continue
-            exact = self.product_repository.find_by_exact_name(name)
+            exact = self.product_repository.find_by_exact_name(name, source=source)
             if len(exact) == 1:
                 results.append({"query": raw, "matched": attach_weights(self.db, [serialize_product(exact[0])])[0], "candidates": []})
             elif len(exact) > 1:
                 results.append({"query": raw, "matched": None, "candidates": attach_weights(self.db, [serialize_product(p) for p in exact])})
             else:
-                suggestions, _ = self.product_repository.list(search=name, page=1, page_size=5)
+                suggestions, _ = self.product_repository.list(search=name, page=1, page_size=5, source=source)
                 results.append({"query": raw, "matched": None, "candidates": attach_weights(self.db, [serialize_product(p) for p in suggestions])})
         return {"results": results}
 
@@ -671,8 +673,8 @@ def create_product(db: Session, payload: ProductCreatePayload, current_user: dic
     return ReferenceDataService(db).create_product(payload, current_user)
 
 
-def match_products_by_name(db: Session, names: list[str]) -> dict:
-    return ReferenceDataService(db).match_products_by_name(names)
+def match_products_by_name(db: Session, names: list[str], *, source: str | None = None) -> dict:
+    return ReferenceDataService(db).match_products_by_name(names, source=source)
 
 
 def update_product(db: Session, product_id: int, payload: ProductUpdatePayload, current_user: dict) -> dict:

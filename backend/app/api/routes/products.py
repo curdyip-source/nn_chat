@@ -30,7 +30,7 @@ def create_product_route(payload: ProductCreatePayload, current_user: dict = Dep
 
 @router.post("/match")
 def match_products_route(payload: ProductMatchPayload, _: dict = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
-    return match_products_by_name(db, payload.names)
+    return match_products_by_name(db, payload.names, source=payload.source)
 
 
 @router.put("/{product_id}")

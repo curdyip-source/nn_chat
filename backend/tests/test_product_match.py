@@ -52,6 +52,43 @@ def test_match_products_by_name(client, integration_db_session, integration_admi
     assert results["Неизвестно"]["matched"] is None
 
 
+def test_match_price_source_ignores_user_duplicate(client, integration_db_session, integration_admin):
+    # Заказ с сайта матчится только по CL. Одноимённый товар, заведённый человеком
+    # другим артикулом, не должен срывать точное совпадение с прайсом.
+    from app.models.reference_data import Product
+
+    integration_admin.user_password = hash_password("AdminPass123")
+    integration_db_session.commit()
+    token = _login(client, "admin", "AdminPass123")
+
+    _create_product(client, token, "AUTO-AVENTUS", "Aventus Creed 30 ml")
+    integration_db_session.add(
+        Product(product_article="CL-AVENTUS", product_name="Aventus Creed 30 ml", product_cost_usd="120.00", product_owner_user_id=None)
+    )
+    integration_db_session.commit()
+
+    headers = {"Authorization": f"Bearer {token}"}
+    both = client.post(f"{API_PREFIX}/products/match", headers=headers, json={"names": ["Aventus Creed 30 ml"]})
+    assert both.status_code == 200
+    assert both.json()["results"][0]["matched"] is None
+
+    price = client.post(
+        f"{API_PREFIX}/products/match",
+        headers=headers,
+        json={"names": ["Aventus Creed 30 ml"], "source": "price"},
+    )
+    assert price.status_code == 200
+    assert price.json()["results"][0]["matched"]["product_article"] == "CL-AVENTUS"
+
+    user_only = client.post(
+        f"{API_PREFIX}/products/match",
+        headers=headers,
+        json={"names": ["Aventus Creed 30 ml"], "source": "user"},
+    )
+    assert user_only.status_code == 200
+    assert user_only.json()["results"][0]["matched"]["product_article"] == "AUTO-AVENTUS"
+
+
 def test_match_requires_auth(client):
     response = client.post(f"{API_PREFIX}/products/match", json={"names": ["x"]})
     assert response.status_code == 401
