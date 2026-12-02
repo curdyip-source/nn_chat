@@ -17,11 +17,19 @@ fi
 
 mkdir -p "$(dirname "$output_file")"
 
-docker compose \
+if ! docker compose \
     --env-file "$env_file" \
     -f docker-compose.prod.yml \
     exec -T db \
     pg_dump -U "$(grep '^POSTGRES_USER=' "$env_file" | cut -d= -f2-)" "$(grep '^POSTGRES_DB=' "$env_file" | cut -d= -f2-)" \
     > "$output_file"
+then
+    # Прайс-контейнер шлёт письмо тем же ящиком, что читает прайсы.
+    # Нет контейнера или ещё не переподключён Google — бэкап всё равно считается упавшим.
+    docker exec nufnaf_price_backend python -m app.ingest.alert_mail \
+        "Бэкап базы чата не записался" \
+        "pg_dump завершился с ошибкой. Файл бэкапа не готов." || true
+    exit 1
+fi
 
 echo "Backup written to $output_file"
