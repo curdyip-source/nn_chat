@@ -1836,6 +1836,55 @@ def test_order_can_be_created_without_order_method(client, integration_db_sessio
     assert updated.json()["item"]["order_method_id"] == order_method_id
 
 
+def test_order_line_without_article_does_not_create_catalog_product(client, integration_db_session, integration_user, integration_admin):
+    # Заказ с сайта: ненайденное имя остаётся строкой заказа и не заводит товар.
+    from app.models.reference_data import Product
+
+    integration_admin.user_password = hash_password("AdminPass123")
+    integration_user.user_password = hash_password("WorkerPass123")
+    integration_db_session.commit()
+    login(client, "admin", "AdminPass123")
+    user_token = login(client, "worker", "WorkerPass123")["token"]
+    _grant_full_access(client, integration_db_session, integration_user, user_token)
+
+    reference_payload = client.get(f"{API_PREFIX}/reference-data", headers={"Authorization": f"Bearer {user_token}"}).json()
+    establishment_id = reference_payload["establishments"][0]["establishment_id"]
+    status_id = next(row["status_id"] for row in reference_payload["statuses"] if row["status_type"] == "orders")
+    name = "Aventus Creed 30 ml unmatched"
+
+    created = client.post(
+        f"{API_PREFIX}/orders",
+        headers={"Authorization": f"Bearer {user_token}"},
+        json={
+            "order_establishment_id": establishment_id,
+            "order_customer": "Сайт",
+            "order_status_id": status_id,
+            "items": [{"product_name": name, "order_item_quantity": 1, "order_item_price": "10.00"}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    item = created.json()["item"]["items"][0]
+    assert item["order_item_name"] == name
+    assert item["order_item_product_id"] is None
+    assert item["order_item_article"] is None
+    assert integration_db_session.query(Product).filter(Product.product_name == name).count() == 0
+
+    # Повторное сохранение заказа не должно завести карточку задним числом.
+    updated = client.put(
+        f"{API_PREFIX}/orders/{created.json()['item']['order_id']}",
+        headers={"Authorization": f"Bearer {user_token}"},
+        json={
+            "order_establishment_id": establishment_id,
+            "order_customer": "Сайт",
+            "order_status_id": status_id,
+            "items": [{"product_name": name, "order_item_quantity": 2, "order_item_price": "10.00"}],
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["item"]["items"][0]["order_item_product_id"] is None
+    assert integration_db_session.query(Product).filter(Product.product_name == name).count() == 0
+
+
 def test_system_push_allowed_for_service_user_and_admin_only(client, integration_db_session, integration_user, integration_admin, monkeypatch):
     # Пуш «прайс обновлён» шлёт сервисный пользователь прайса; обычный — не может.
     import app.api.routes.system as system_routes

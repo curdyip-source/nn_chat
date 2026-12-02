@@ -57,20 +57,27 @@ def resolve_product_snapshot(db: Session, *, current_user: dict, product_id: int
         if row is not None:
             return row, row.product_article, row.product_name, product_cost_usd
         # Товар мог быть удалён/пересобран при федерации каталога (nn_vla). НЕ падаем
-        # 404: если пришёл снимок (артикул+название) — восстанавливаем позицию по нему
-        # (find-by-article или создание); иначе позиция сохранит снимок без ссылки на
-        # каталог. Заказ не должен ломаться из-за churn'а каталога.
-    if product_article is None or product_name is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Для нового товара нужны артикул и название")
-    existing = repository.get_by_article(product_article)
-    if existing is not None:
-        return existing, existing.product_article, existing.product_name, product_cost_usd
-    created = repository.create(
-        {
-            "product_article": product_article,
-            "product_name": product_name,
-            "product_cost_usd": product_cost_usd,
-            "product_owner_user_id": current_user["user_id"],
-        }
-    )
-    return created, created.product_article, created.product_name, product_cost_usd
+        # 404: если пришёл артикул — восстанавливаем позицию по нему (find-by-article
+        # или создание). Заказ не должен ломаться из-за churn'а каталога.
+    article = product_article.strip() if product_article else None
+    name = product_name.strip() if product_name else None
+    if article:
+        existing = repository.get_by_article(article)
+        if existing is not None:
+            return existing, existing.product_article, existing.product_name, product_cost_usd
+        if not name:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Для нового товара нужны артикул и название")
+        created = repository.create(
+            {
+                "product_article": article,
+                "product_name": name,
+                "product_cost_usd": product_cost_usd,
+                "product_owner_user_id": current_user["user_id"],
+            }
+        )
+        return created, created.product_article, created.product_name, product_cost_usd
+    # Название без артикула — строка заказа без карточки в каталоге.
+    # Так сайт оставляет ненайденную позицию, не заводя товар SITE-… с тем же именем.
+    if name:
+        return None, None, name, product_cost_usd
+    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Для нового товара нужны артикул и название")

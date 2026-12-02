@@ -450,11 +450,11 @@ class OrderService:
             if item_status.status_status not in ("Заказ поставщику", "Заказано"):
                 normalized_item_supplier = None
             source_establishment_id, destination_establishment_id = self._resolve_item_route(item_status.status_status if item_status else None, item.order_item_source_establishment_id, item.order_item_destination_establishment_id)
-            cost_usd, cost_rate = _resolve_item_cost_snapshot(self.db, product_row.product_cost_usd)
+            cost_usd, cost_rate = _resolve_item_cost_snapshot(self.db, product_row.product_cost_usd if product_row is not None else None)
             shipped_at = _resolve_item_shipped_at(item_status, None)
             items.append(
                 {
-                    "order_item_product_id": product_row.product_id,
+                    "order_item_product_id": product_row.product_id if product_row is not None else None,
                     "order_item_name": name,
                     "order_item_article": article,
                     "order_item_quantity": item.order_item_quantity,
@@ -603,7 +603,7 @@ class OrderService:
             if item_status.status_status not in ("Заказ поставщику", "Заказано"):
                 normalized_item_supplier = None
             source_establishment_id, destination_establishment_id = self._resolve_item_route(item_status.status_status if item_status else None, item.order_item_source_establishment_id, item.order_item_destination_establishment_id)
-            cost_usd, cost_rate = _resolve_item_cost_snapshot(self.db, product_row.product_cost_usd)
+            cost_usd, cost_rate = _resolve_item_cost_snapshot(self.db, product_row.product_cost_usd if product_row is not None else None)
             cost_updated_at = None
             cost_updated_by_user_id = None
             existing_item = existing_items_by_identity.get(_order_item_identity({"order_item_article": article, "order_item_name": name}))
@@ -623,7 +623,7 @@ class OrderService:
             shipped_at = _resolve_item_shipped_at(item_status, existing_item)
             items.append(
                 {
-                    "order_item_product_id": product_row.product_id,
+                    "order_item_product_id": product_row.product_id if product_row is not None else None,
                     "order_item_name": name,
                     "order_item_article": article,
                     "order_item_quantity": item.order_item_quantity,
