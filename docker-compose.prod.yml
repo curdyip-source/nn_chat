@@ -29,6 +29,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
       - type: bind
         source: ${APNS_AUTH_KEY_P8}
@@ -48,6 +50,7 @@ services:
       ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS}
       AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET}
+      SITE_ORDER_KEY: ${SITE_ORDER_KEY:-}
       SENTRY_DSN: ${SENTRY_DSN}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT}
       SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE}
@@ -58,6 +61,7 @@ services:
       APNS_TOPIC: ${APNS_TOPIC}
       APNS_USE_SANDBOX: ${APNS_USE_SANDBOX}
       FIRST_ADMIN_PASS: ${FIRST_ADMIN_PASS}
+      REDIS_URL: redis://redis:6379/0
       # СДЭК: боевой API по умолчанию; ключи из договора, вебхук для авто-статусов.
       CDEK_BASE_URL: ${CDEK_BASE_URL:-https://api.cdek.ru/v2}
       CDEK_ACCOUNT: ${CDEK_ACCOUNT}
@@ -83,6 +87,20 @@ services:
     networks:
       - default
       - shared
+
+  redis:
+    image: redis:7-alpine
+    container_name: nufnaf_redis
+    restart: unless-stopped
+    # Только шина живых событий. На диск не пишем, наружу порт не открываем.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - default
 
   frontend:
     image: ${FRONTEND_IMAGE}:${RELEASE_TAG}

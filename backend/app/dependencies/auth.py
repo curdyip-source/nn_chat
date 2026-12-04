@@ -1,11 +1,17 @@
+import hmac
+
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from app.core.config import SITE_ORDER_KEY, SITE_ORDER_LOGIN
 from app.core.database import get_db
 from app.core.request_context import set_current_user_id
+from app.core.site_order_access import site_order_key_allowed
 from app.core.tokens import decode_access_token
 from app.models.user_sessions import UserSession
 from app.repositories.sessions import SessionRepository
+from app.repositories.users import UserRepository
+from app.services.serializers import serialize_user
 from app.services.users import get_user_by_id_or_401
 
 
@@ -24,7 +30,27 @@ def get_bearer_token(authorization: str | None) -> str:
     return token
 
 
+def _user_for_site_order_key(request: Request, key: str, db: Session) -> dict:
+    if not SITE_ORDER_KEY or not hmac.compare_digest(key, SITE_ORDER_KEY):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверный ключ заказа с сайта")
+    if not site_order_key_allowed(request.method, request.url.path):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Этим ключом можно только создать заказ с сайта",
+        )
+    row = UserRepository(db).get_by_login(SITE_ORDER_LOGIN)
+    if row is None or not row.user_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Учётка заказа с сайта не найдена")
+    user = serialize_user(row)
+    set_current_user_id(user["user_id"])
+    request.state.user_id = user["user_id"]
+    return user
+
+
 def get_current_user(request: Request, authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> dict:
+    site_key = request.headers.get("x-site-order-key")
+    if site_key:
+        return _user_for_site_order_key(request, site_key, db)
     session = get_current_session(authorization, db)
 
     try:

@@ -98,6 +98,7 @@ async def lifespan(_: FastAPI):
 
     yield
 
+    broker.close()
     if scheduler is not None:
         scheduler.shutdown(wait=False)
 

@@ -26,6 +26,15 @@ services:
       timeout: 3s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   backend:
     build: ./backend
     image: nufnaf-dev-backend:latest
@@ -39,10 +48,14 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app_pass}
       POSTGRES_DB: ${POSTGRES_DB:-appdb}
       AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:-dev-secret-change-me}
+      SITE_ORDER_KEY: ${SITE_ORDER_KEY:-}
       FIRST_ADMIN_PASS: ${FIRST_ADMIN_PASS:-dev-first-admin-pass}
       CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-*}
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     ports:
       - "${API_PORT:-8001}:8000"
