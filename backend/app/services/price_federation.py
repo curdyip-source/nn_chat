@@ -95,6 +95,22 @@ def proxy_search_all(query: str, emails: list[str] | None, limit: int = 50, stri
     return data
 
 
+def proxy_catalog() -> dict:
+    """Полная копия прайс-листов. Дольше обычного поиска: строк десятки тысяч."""
+    if not PRICE_BACKEND_URL:
+        return {"items": []}
+    response = _get_client().get(
+        f"{PRICE_BACKEND_URL}/api/catalog/snapshot",
+        headers={"Authorization": f"Bearer {_service_token()}"},
+        timeout=httpx.Timeout(120.0, connect=1.5),
+    )
+    response.raise_for_status()
+    data = response.json()
+    if not isinstance(data, dict):
+        return {"items": []}
+    return data
+
+
 def proxy_suppliers() -> list[dict]:
     """Прокси списка активных поставщиков (только свежие прайсы) из nn_vla."""
     if not PRICE_BACKEND_URL:
