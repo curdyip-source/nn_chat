@@ -89,6 +89,19 @@ def _order_item_identity_row(item: OrderItem) -> str:
     return f"n:{name}"
 
 
+# Статусы, на которых счётчик дней заказа останавливается.
+CLOSED_ORDER_STATUS_NAMES = frozenset({"Выполнен", "Отменен"})
+
+
+def _resolve_order_closed_at(status_name: str | None, existing_closed_at: datetime | None) -> datetime | None:
+    # В «Выполнен» и «Отменен» фиксируем момент входа и больше его не двигаем,
+    # пока заказ остаётся в одном из этих статусов (в том числе при смене одного
+    # на другой). Любой другой статус снова пускает счётчик — дата сбрасывается.
+    if status_name not in CLOSED_ORDER_STATUS_NAMES:
+        return None
+    return existing_closed_at or datetime.utcnow()
+
+
 def _resolve_item_shipped_at(item_status, existing_item: OrderItem | None) -> datetime | None:
     # «Финансы» фильтруют по этому полю, а не по дате создания заказа — иначе товар,
     # отгруженный сегодня из заказа недельной давности, не находился бы за сегодня.
@@ -487,6 +500,7 @@ class OrderService:
                 "order_customer": payload.order_customer,
                 "order_info": payload.order_info,
                 "order_status_id": status_row.status_id,
+                "order_closed_at": _resolve_order_closed_at(status_row.status_status, None),
                 "order_owner_user_id": current_user["user_id"],
                 "order_cdek_recipient_name": cdek.recipient_name if cdek else None,
                 "order_cdek_recipient_phone": cdek.recipient_phone if cdek else None,
@@ -662,6 +676,7 @@ class OrderService:
                 ),
                 "order_info": payload.order_info,
                 "order_status_id": status_row.status_id,
+                "order_closed_at": _resolve_order_closed_at(status_row.status_status, row.order_closed_at),
             },
             items,
         )
@@ -707,7 +722,13 @@ class OrderService:
         # Гейтинг по статусу заказа (ось C): переводить можно только в разрешённые статусы.
         if not can_view_order_status(current_user, status_row.status_id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав для перевода заказа в этот статус")
-        row = self.repository.update(row, {"order_status_id": status_row.status_id})
+        row = self.repository.update(
+            row,
+            {
+                "order_status_id": status_row.status_id,
+                "order_closed_at": _resolve_order_closed_at(status_row.status_status, row.order_closed_at),
+            },
+        )
         log_audit_event(
             self.db,
             actor_user_id=current_user["user_id"],
@@ -1026,6 +1047,7 @@ class OrderService:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Нечего разделять: все товары готовы к сборке")
 
         # Дубль заказа со статусом исходного — в него уходит «остаток» (ожидаемые + отменённые).
+        original_status_name = order.status.status_status if order.status is not None else None
         new_order = Order(
             order_establishment_id=order.order_establishment_id,
             order_method_id=order.order_method_id,
@@ -1038,6 +1060,9 @@ class OrderService:
             order_status_id=order.order_status_id,
             order_owner_user_id=current_user["user_id"],
         )
+        # Дубль наследует остановку счётчика, только если исходный статус уже финальный.
+        if original_status_name in CLOSED_ORDER_STATUS_NAMES:
+            new_order.order_closed_at = order.order_closed_at or datetime.utcnow()
         self.db.add(new_order)
         self.db.flush()
 
@@ -1085,6 +1110,8 @@ class OrderService:
         rest_item_ids = [i.order_item_id for i in rest_items]
         self.db.execute(delete(OrderItem).where(OrderItem.order_item_id.in_(rest_item_ids)))
         order.order_status_id = assembly_status.status_id
+        # «На сборку» — заказ снова в работе, дни считаются заново от создания.
+        order.order_closed_at = None
 
         original_id = order.order_id
         new_order_id = new_order.order_id

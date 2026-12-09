@@ -30,6 +30,10 @@ class Order(Base):
     order_status_id: Mapped[int] = mapped_column(SQL_ID_TYPE, ForeignKey("statuses.status_id", ondelete="RESTRICT"), nullable=False, index=True)
     order_owner_user_id: Mapped[int] = mapped_column(SQL_ID_TYPE, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True)
     order_created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now(), index=True)
+    # Момент, когда заказ стал «Выполнен» или «Отменен». NULL, пока он в работе:
+    # счётчик дней в карточке идёт до этой даты и останавливается. Переход между
+    # этими двумя статусами дату не сдвигает; возврат в работу — обнуляет.
+    order_closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     # --- Оплата: отметка «Оплачено» с кнопки в карточке заказа ---
     # Хранится моментом оплаты (а не флагом): NULL = не оплачен, дата = когда

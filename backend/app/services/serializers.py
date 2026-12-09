@@ -390,6 +390,7 @@ def serialize_order(row) -> dict:
         "order_owner_first_name": owner.user_first_name if owner else None,
         "order_owner_second_name": owner.user_second_name if owner else None,
         "order_created_at": serialize_datetime(row.order_created_at),
+        "order_closed_at": serialize_datetime(row.order_closed_at),
         # Оплата: флаг для кнопки в карточке + кто и когда отметил (для «Оплата» в параметрах).
         "order_paid": row.order_paid_at is not None,
         "order_paid_at": serialize_datetime(row.order_paid_at),

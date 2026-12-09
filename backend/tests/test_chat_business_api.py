@@ -1655,6 +1655,72 @@ def test_order_payment_mark_and_unmark(client, integration_db_session, integrati
     assert texts.count("отредактировал заказ") == 0
 
 
+def test_order_closed_at_stops_on_done_or_cancelled(client, integration_db_session, integration_user):
+    # Счётчик дней замирает на «Выполнен» и «Отменен» и не сдвигается при переходе
+    # между ними. Возврат в работу сбрасывает дату, следующее закрытие ставит новую.
+    integration_user.user_password = hash_password("WorkerPass123")
+    integration_db_session.commit()
+    token = login(client, "worker", "WorkerPass123")["token"]
+    _grant_full_access(client, integration_db_session, integration_user, token)
+
+    order_id = _create_simple_order(client, token)
+    created = client.get(f"{API_PREFIX}/orders/{order_id}", headers={"Authorization": f"Bearer {token}"}).json()["item"]
+    assert created["order_closed_at"] is None
+
+    reference = client.get(f"{API_PREFIX}/reference-data", headers={"Authorization": f"Bearer {token}"}).json()
+
+    def status_id(name: str) -> int:
+        return next(item["status_id"] for item in reference["statuses"] if item["status_type"] == "orders" and item["status_status"] == name)
+
+    def set_status(name: str) -> dict:
+        response = client.put(
+            f"{API_PREFIX}/orders/{order_id}/status",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"order_status_id": status_id(name)},
+        )
+        assert response.status_code == 200
+        return response.json()["item"]
+
+    done = set_status("Выполнен")
+    assert done["order_closed_at"]
+    frozen = done["order_closed_at"]
+
+    cancelled = set_status("Отменен")
+    assert cancelled["order_closed_at"] == frozen
+
+    reopened = set_status("Новый")
+    assert reopened["order_closed_at"] is None
+
+    done_again = set_status("Выполнен")
+    assert done_again["order_closed_at"]
+    assert done_again["order_closed_at"] != frozen
+
+    kept = done_again["order_closed_at"]
+    updated = client.put(
+        f"{API_PREFIX}/orders/{order_id}",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "order_establishment_id": done_again["order_establishment_id"],
+            "order_method_id": done_again["order_method_id"],
+            "order_customer": done_again["order_customer"],
+            "order_info": done_again["order_info"],
+            "order_status_id": status_id("Выполнен"),
+            "items": [
+                {
+                    "product_article": item["order_item_article"],
+                    "product_name": item["order_item_name"],
+                    "order_item_quantity": item["order_item_quantity"],
+                    "order_item_price": item["order_item_price"],
+                    "order_item_status_id": item["order_item_status_id"],
+                }
+                for item in done_again["items"]
+            ],
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["item"]["order_closed_at"] == kept
+
+
 def test_order_payment_forbidden_without_edit_rights(client, integration_db_session, integration_user, integration_admin):
     # Нет прав на редактирование заказа — нет и отметки об оплате.
     integration_admin.user_password = hash_password("AdminPass123")
