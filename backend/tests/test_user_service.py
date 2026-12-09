@@ -2,7 +2,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.schemas.auth import RegisterPayload
-from app.schemas.users import UserCreatePayload
+from app.schemas.users import UserCreatePayload, UserProfileUpdatePayload
 from app.services.users import UserService
 
 
@@ -64,6 +64,27 @@ def test_register_user_creates_inactive_non_admin_user(db_session):
     assert result["user"]["user_admin"] is False
     assert result["user"]["user_active"] is False
     assert result["user"]["user_created_at"]
+
+
+def test_profile_push_preferences_merge_and_default_on(db_session, existing_user):
+    service = UserService(db_session)
+
+    turned_off = service.update_profile(
+        existing_user.user_id,
+        UserProfileUpdatePayload(user_push_preferences={"order": False, "unknown": True}),
+    )
+    assert turned_off["user_push_preferences"]["order"] is False
+    assert turned_off["user_push_preferences"]["order_comment"] is True
+    assert "unknown" not in turned_off["user_push_preferences"]
+
+    # Частичное обновление не возвращает уже выключенный тип.
+    merged = service.update_profile(
+        existing_user.user_id,
+        UserProfileUpdatePayload(user_push_preferences={"chat_message": False}),
+    )
+    assert merged["user_push_preferences"]["order"] is False
+    assert merged["user_push_preferences"]["chat_message"] is False
+    assert merged["user_push_preferences"]["price_updated"] is True
 
 
 def test_create_user_rejects_duplicate_login(db_session, existing_admin):

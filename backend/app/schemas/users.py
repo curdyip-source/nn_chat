@@ -83,3 +83,5 @@ class UserProfileUpdatePayload(BaseModel):
     user_profile_photo: Optional[str] = Field(default=None, max_length=2000)
     user_age: Optional[int] = Field(default=None, ge=0, le=150)
     user_address: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    # Частичная карта «ключ → присылать». Непереданные ключи не меняются.
+    user_push_preferences: Optional[dict[str, bool]] = None

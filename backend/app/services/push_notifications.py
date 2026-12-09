@@ -7,6 +7,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import APNS_AUTH_KEY_P8, APNS_ENABLED, APNS_KEY_ID, APNS_TEAM_ID, APNS_TOPIC, APNS_USE_SANDBOX
 from app.repositories.user_devices import UserDeviceRepository
+from app.services.push_preferences import (
+    filter_devices_by_preference,
+    preference_key_for_message_type,
+    preference_key_for_system_event,
+)
 
 
 logger = logging.getLogger("app.push")
@@ -46,7 +51,15 @@ def send_push_notification_event(
         return 0
 
     title, body = build_notification_content(message_type=message_type, sender_name=sender_name, message_text=message_text, entity_id=entity_id)
-    return _dispatch_to_devices(db, devices=targets, title=title, body=body, event_type=message_type, entity_id=entity_id)
+    return _dispatch_to_devices(
+        db,
+        devices=targets,
+        title=title,
+        body=body,
+        event_type=message_type,
+        entity_id=entity_id,
+        preference_key=preference_key_for_message_type(message_type),
+    )
 
 
 def send_system_push(
@@ -78,7 +91,15 @@ def send_system_push(
         )
         return 0
 
-    return _dispatch_to_devices(db, devices=targets, title=title, body=body, event_type=event_type, entity_id=0)
+    return _dispatch_to_devices(
+        db,
+        devices=targets,
+        title=title,
+        body=body,
+        event_type=event_type,
+        entity_id=0,
+        preference_key=preference_key_for_system_event(event_type),
+    )
 
 
 def send_mention_push_event(
@@ -108,7 +129,15 @@ def send_mention_push_event(
     title = "Упоминание"
     body = f"{normalized_sender_name} вас отметил в чате"
     event_type = "mention_chat" if context == "chat" else "mention_order"
-    return _dispatch_to_devices(db, devices=targets, title=title, body=body, event_type=event_type, entity_id=entity_id)
+    return _dispatch_to_devices(
+        db,
+        devices=targets,
+        title=title,
+        body=body,
+        event_type=event_type,
+        entity_id=entity_id,
+        preference_key="mention",
+    )
 
 
 def send_todo_assigned_push_event(
@@ -140,7 +169,15 @@ def send_todo_assigned_push_event(
     title = "Задача"
     where = f" по заказу №{order_id}" if order_id else ""
     body = f"{normalized_sender_name} назначил вас ответственным{where}: {todo_title.strip()[:80]}"
-    return _dispatch_to_devices(db, devices=targets, title=title, body=body, event_type="todo_assigned", entity_id=order_id or todo_id)
+    return _dispatch_to_devices(
+        db,
+        devices=targets,
+        title=title,
+        body=body,
+        event_type="todo_assigned",
+        entity_id=order_id or todo_id,
+        preference_key="todo_assigned",
+    )
 
 
 def send_order_change_push_event(
@@ -176,7 +213,15 @@ def send_order_change_push_event(
         parts.append("удалён товар" if removed_count == 1 else f"удалено товаров: {removed_count}")
     detail = ", ".join(parts) if parts else "изменён состав"
     body = f"{normalized_sender_name} изменил заказ №{order_id}: {detail}"
-    return _dispatch_to_devices(db, devices=targets, title=title, body=body, event_type="order_updated", entity_id=order_id)
+    return _dispatch_to_devices(
+        db,
+        devices=targets,
+        title=title,
+        body=body,
+        event_type="order_updated",
+        entity_id=order_id,
+        preference_key="order_items",
+    )
 
 
 def send_order_comment_push_event(
@@ -214,10 +259,32 @@ def send_order_comment_push_event(
     else:
         body = f"{normalized_sender_name} оставил комментарий в заказе №{order_id}"
     # event_type "order_updated" на клиенте маршрутизируется на открытие заказа.
-    return _dispatch_to_devices(db, devices=targets, title=title, body=body, event_type="order_updated", entity_id=order_id)
+    # preference_key отдельный: комментарий и состав заказа выключаются порознь.
+    return _dispatch_to_devices(
+        db,
+        devices=targets,
+        title=title,
+        body=body,
+        event_type="order_updated",
+        entity_id=order_id,
+        preference_key="order_comment",
+    )
 
 
-def _dispatch_to_devices(db: Session, *, devices, title: str, body: str, event_type: str, entity_id: int) -> int:
+def _dispatch_to_devices(db: Session, *, devices, title: str, body: str, event_type: str, entity_id: int, preference_key: str) -> int:
+    devices = filter_devices_by_preference(db, devices, preference_key)
+    if not devices:
+        logger.info(
+            "push.skipped_preferences",
+            extra={
+                "event_type": "push.skipped_preferences",
+                "notification_event_type": event_type,
+                "preference_key": preference_key,
+                "entity_id": entity_id,
+            },
+        )
+        return 0
+
     token = build_apns_provider_token()
     sent_count = 0
 

@@ -28,6 +28,9 @@ class User(Base):
     user_profile_photo: Mapped[str | None] = mapped_column(Text, nullable=True)
     user_age: Mapped[int] = mapped_column(Integer, nullable=False)
     user_address: Mapped[str] = mapped_column(Text, nullable=False)
+    # Какие пуши присылать. NULL или отсутствие ключа = включено (как раньше, всем).
+    # Ключи — app.services.push_preferences.PUSH_PREFERENCE_KEYS.
+    user_push_preferences: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     user_verified_user_id: Mapped[int | None] = mapped_column(SQL_ID_TYPE, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True, index=True)
     user_created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
 
