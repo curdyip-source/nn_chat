@@ -87,6 +87,25 @@ def test_profile_push_preferences_merge_and_default_on(db_session, existing_user
     assert merged["user_push_preferences"]["price_updated"] is True
 
 
+def test_profile_update_works_when_user_verified_themselves(db_session, existing_user):
+    # Первый админ подтверждает сам себя. Любое сохранение профиля тогда
+    # упиралось в цикл User.verified_by и роняло пул соединений.
+    existing_user.user_verified_user_id = existing_user.user_id
+    db_session.commit()
+    # Как в живом запросе: /me уже прочитал verified_by, объект указывает сам на себя.
+    db_session.refresh(existing_user)
+    assert existing_user.verified_by.user_id == existing_user.user_id
+
+    service = UserService(db_session)
+    updated = service.update_profile(
+        existing_user.user_id,
+        UserProfileUpdatePayload(user_push_preferences={"order": False}, user_address="New Street"),
+    )
+    assert updated["user_push_preferences"]["order"] is False
+    assert updated["user_address"] == "New Street"
+    assert updated["user_verified_user_id"] == existing_user.user_id
+
+
 def test_create_user_rejects_duplicate_login(db_session, existing_admin):
     service = UserService(db_session)
 

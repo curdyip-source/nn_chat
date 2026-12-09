@@ -38,8 +38,14 @@ class User(Base):
     owned_documents = relationship("Document", foreign_keys="Document.document_owner_user_id", back_populates="owner", cascade="all, delete-orphan")
     verified_documents = relationship("Document", foreign_keys="Document.document_verified_by_user_id", back_populates="verified_by")
     audit_events = relationship("AuditEvent", back_populates="actor")
-    verified_by = relationship("User", remote_side=[user_id], foreign_keys=[user_verified_user_id], back_populates="verified_users")
-    verified_users = relationship("User", foreign_keys=[user_verified_user_id], back_populates="verified_by")
+    # Односторонняя связь. Двусторонняя verified_users на том же пользователе
+    # зацикливает flush, если он подтвердил сам себя, и соединение с БД не отпускается.
+    verified_by = relationship(
+        "User",
+        remote_side=[user_id],
+        foreign_keys=[user_verified_user_id],
+        post_update=True,
+    )
     messages = relationship("Message", back_populates="owner", cascade="all, delete-orphan")
     message_attachments = relationship("MessageAttachment", back_populates="owner")
     profile_photo_asset = relationship("ProfilePhoto", back_populates="user", uselist=False, cascade="all, delete-orphan")
