@@ -118,18 +118,17 @@ def waybill_status_route(
 
 
 @router.post("/webhook")
-async def cdek_webhook_route(request: Request, db: Session = Depends(get_db)) -> dict:
+async def cdek_webhook_route(request: Request) -> dict:
     """Приёмник статус-вебхуков CDEK. Без авторизации — вызывает сам CDEK.
 
-    Всегда отвечаем 200, чтобы CDEK не уходил в бесконечные ретраи; ошибки/незнакомые
-    заказы просто игнорируем.
+    Сразу отвечаем 200 и обновляем статус в фоне. Иначе молчание СДЭК (до 20 с)
+    замораживает единственный процесс чата, и не открываются даже обычные заказы.
     """
     try:
         body = await request.json()
     except Exception:
         body = {}
-    try:
-        cdek_orders.handle_status_webhook(db, body)
-    except Exception:
-        pass
+    if not isinstance(body, dict):
+        body = {}
+    cdek_orders.schedule_status_webhook(body)
     return {"ok": True}

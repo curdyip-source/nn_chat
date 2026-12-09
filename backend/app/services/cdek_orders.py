@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import logging
+import threading
 from datetime import datetime
 
 from fastapi import HTTPException, status
@@ -16,10 +18,13 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core import config
 from app.core.audit_types import ENTITY_TYPE_CDEK, EVENT_TYPE_CDEK_WAYBILL_CREATE
+from app.core.database import SessionLocal
 from app.models.orders import Order
 from app.repositories.audit_events import AuditEventRepository
 from app.services import cdek
 from app.services.audit import log_audit_event
+
+logger = logging.getLogger("app.cdek")
 
 
 def _get_order_or_404(db: Session, order_id: int) -> Order:
@@ -153,12 +158,22 @@ def record_waybill_track_in_audit(db: Session, order_id: int, track) -> None:
 
 
 def _refresh_status(db: Session, order: Order) -> None:
-    """Подтянуть трек (cdek_number) и последний статус из CDEK."""
-    if not order.order_cdek_uuid:
+    """Подтянуть трек (cdek_number) и последний статус из CDEK.
+
+    Соединение с нашей базой отпускаем до запроса в СДЭК: их API часто молчит
+    до таймаута 20 с, и держать пул всё это время нельзя.
+    """
+    cdek_uuid = order.order_cdek_uuid
+    order_id = order.order_id
+    if not cdek_uuid:
         return
+    db.rollback()
     try:
-        info = cdek.order_info(order.order_cdek_uuid)
+        info = cdek.order_info(cdek_uuid)
     except cdek.CdekError:
+        return
+    order = db.get(Order, order_id)
+    if order is None:
         return
     track = info.get("cdek_number")
     if track:
@@ -181,10 +196,15 @@ def create_waybill(db: Session, order_id: int, payload, current_user: dict) -> d
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="У заказа уже есть накладная СДЭК")
     _validate(payload)
 
+    cdek_body = _build_payload(order, payload)
+    db.rollback()
     try:
-        result = cdek.create_order(_build_payload(order, payload))
+        result = cdek.create_order(cdek_body)
     except cdek.CdekError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+    order = _get_order_or_404(db, order_id)
+    if order.order_cdek_uuid:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="У заказа уже есть накладная СДЭК")
     uuid = result.get("uuid")
     if not uuid:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"CDEK не вернул uuid: {result.get('requests')}")
@@ -273,11 +293,14 @@ def delete_waybill(db: Session, order_id: int) -> dict:
     ПВЗ, origin) СОХРАНЯЕМ — форма пересоздания подставит их заново.
     """
     order = _get_order_or_404(db, order_id)
-    if order.order_cdek_uuid:
+    cdek_uuid = order.order_cdek_uuid
+    db.rollback()
+    if cdek_uuid:
         try:
-            cdek.delete_order(order.order_cdek_uuid)
+            cdek.delete_order(cdek_uuid)
         except cdek.CdekError:
             pass  # у CDEK мог не удалиться (невалиден/уже нет) — всё равно чистим у себя
+    order = _get_order_or_404(db, order_id)
     order.order_cdek_uuid = None
     order.order_cdek_track_number = None
     order.order_cdek_status = None
@@ -335,3 +358,18 @@ def handle_status_webhook(db: Session, body: dict) -> bool:
     from app.services.card_sync import notify_order_changed
     notify_order_changed(db, order.order_id)
     return True
+
+
+def schedule_status_webhook(body: dict) -> None:
+    """Разобрать вебхук СДЭК в фоне. Ответ CDEK не должен держать процесс чата."""
+
+    def _run() -> None:
+        db = SessionLocal()
+        try:
+            handle_status_webhook(db, body)
+        except Exception:
+            logger.exception("CDEK: не удалось обработать вебхук статуса")
+        finally:
+            db.close()
+
+    threading.Thread(target=_run, daemon=True).start()
