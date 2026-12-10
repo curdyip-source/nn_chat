@@ -29,6 +29,7 @@ from app.services.card_sync import notify_user_updated
 from app.services.domain_common import get_establishment_or_404
 from app.services.profile_photos import build_profile_photo_storage_key
 from app.services.push_preferences import PUSH_PREFERENCE_KEYS
+from app.services.screen_preferences import SCREEN_PREFERENCE_KEYS
 from app.services.serializers import serialize_chat_participant, serialize_datetime, serialize_user
 
 
@@ -40,6 +41,18 @@ def _clean_push_preferences(raw: dict) -> dict[str, bool]:
             continue
         if not isinstance(value, bool):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Некорректные настройки уведомлений")
+        cleaned[key] = value
+    return cleaned
+
+
+def _clean_screen_preferences(raw: dict) -> dict[str, bool]:
+    """Оставляем только известные экраны и разделы СРМ. Чужие ключи игнорируем."""
+    cleaned: dict[str, bool] = {}
+    for key, value in raw.items():
+        if key not in SCREEN_PREFERENCE_KEYS:
+            continue
+        if not isinstance(value, bool):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Некорректные настройки экранов")
         cleaned[key] = value
     return cleaned
 
@@ -272,6 +285,10 @@ class UserService:
             current = dict(user.user_push_preferences or {})
             current.update(_clean_push_preferences(data["user_push_preferences"]))
             data["user_push_preferences"] = current
+        if "user_screen_preferences" in data:
+            current = dict(user.user_screen_preferences or {})
+            current.update(_clean_screen_preferences(data["user_screen_preferences"]))
+            data["user_screen_preferences"] = current
 
         row = self.repository.update(user, data)
         return serialize_user(row)

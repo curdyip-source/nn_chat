@@ -85,3 +85,5 @@ class UserProfileUpdatePayload(BaseModel):
     user_address: Optional[str] = Field(default=None, min_length=1, max_length=255)
     # Частичная карта «ключ → присылать». Непереданные ключи не меняются.
     user_push_preferences: Optional[dict[str, bool]] = None
+    # Частичная карта «экран или раздел СРМ → показывать у себя». Непереданные ключи не меняются.
+    user_screen_preferences: Optional[dict[str, bool]] = None

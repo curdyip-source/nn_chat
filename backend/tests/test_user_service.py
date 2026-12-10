@@ -87,6 +87,27 @@ def test_profile_push_preferences_merge_and_default_on(db_session, existing_user
     assert merged["user_push_preferences"]["price_updated"] is True
 
 
+def test_profile_screen_preferences_merge_and_default_on(db_session, existing_user):
+    service = UserService(db_session)
+
+    turned_off = service.update_profile(
+        existing_user.user_id,
+        UserProfileUpdatePayload(user_screen_preferences={"todo": False, "unknown": True}),
+    )
+    assert turned_off["user_screen_preferences"]["todo"] is False
+    assert turned_off["user_screen_preferences"]["chat"] is True
+    assert turned_off["user_screen_preferences"]["app_orders"] is True
+    assert "unknown" not in turned_off["user_screen_preferences"]
+
+    merged = service.update_profile(
+        existing_user.user_id,
+        UserProfileUpdatePayload(user_screen_preferences={"app_finance": False}),
+    )
+    assert merged["user_screen_preferences"]["todo"] is False
+    assert merged["user_screen_preferences"]["app_finance"] is False
+    assert merged["user_screen_preferences"]["crm"] is True
+
+
 def test_profile_update_works_when_user_verified_themselves(db_session, existing_user):
     # Первый админ подтверждает сам себя. Любое сохранение профиля тогда
     # упиралось в цикл User.verified_by и роняло пул соединений.
@@ -104,6 +125,19 @@ def test_profile_update_works_when_user_verified_themselves(db_session, existing
     assert updated["user_push_preferences"]["order"] is False
     assert updated["user_address"] == "New Street"
     assert updated["user_verified_user_id"] == existing_user.user_id
+
+    # Телефон присылает всю карту экранов, которую получил в профиле, с одним выключенным пунктом.
+    # Это тот же commit, что ронял пул на переключении уведомлений.
+    screen_snapshot = dict(updated["user_screen_preferences"])
+    screen_snapshot["todo"] = False
+    screen = service.update_profile(
+        existing_user.user_id,
+        UserProfileUpdatePayload(user_screen_preferences=screen_snapshot),
+    )
+    assert screen["user_screen_preferences"]["todo"] is False
+    assert screen["user_screen_preferences"]["chat"] is True
+    assert screen["user_push_preferences"]["order"] is False
+    assert screen["user_verified_user_id"] == existing_user.user_id
 
 
 def test_create_user_rejects_duplicate_login(db_session, existing_admin):

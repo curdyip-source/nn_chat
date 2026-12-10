@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.services.push_preferences import resolved_push_preferences
+from app.services.screen_preferences import resolved_screen_preferences
 
 
 def serialize_datetime(value: datetime | None) -> str | None:
@@ -36,6 +37,7 @@ def serialize_user(row) -> dict:
         "user_sections": row.user_sections,
         "user_order_statuses": row.user_order_statuses,
         "user_push_preferences": resolved_push_preferences(getattr(row, "user_push_preferences", None)),
+        "user_screen_preferences": resolved_screen_preferences(getattr(row, "user_screen_preferences", None)),
         # Права по складам (per-warehouse): по строке настроек на каждый склад-членство.
         "user_establishment_roles": [
             {
