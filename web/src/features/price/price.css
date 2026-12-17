@@ -1354,6 +1354,15 @@
   gap: 8px;
   margin-top: 6px;
 }
+.price-root .match-sources-modal {
+  width: 480px;
+}
+.price-root .match-sources-list {
+  max-height: min(50vh, 420px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
 .price-root .cp-table {
   width: 100%;
   border-collapse: collapse;

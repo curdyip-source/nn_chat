@@ -59,6 +59,9 @@ export default function MatchView() {
   const [activeSup, setActiveSup] = useState({}); // itemId -> email активного таба
   const [suppliers, setSuppliers] = useState([]); // поставщики с прайсами (опции фильтра)
   const [selSup, setSelSup] = useState(() => new Set()); // фильтр: показанные поставщики
+  const [gsheetAsk, setGsheetAsk] = useState(null); // прогон ждёт выбора прайсов
+  const [runSup, setRunSup] = useState(() => new Set()); // прайсы в окне перед стартом
+  const lockedSources = useRef(null); // прайсы задания: фильтр только из них
   const [selJobs, setSelJobs] = useState(() => new Set()); // выбранные задания для удаления
   const [supOpen, setSupOpen] = useState(false); // открыт ли дропдаун фильтра
   const [prog, setProg] = useState(null); // прогресс этапа 3 с учётом фильтра
@@ -93,20 +96,38 @@ export default function MatchView() {
         // CL (наш прайс) — такая же колонка-источник, как поставщик, первой в фильтре.
         const cols = [{ email: "CL", date: "наш прайс", offers: "" }, ...list];
         setSuppliers(cols);
-        setSelSup(new Set(cols.map((s) => s.email))); // по умолчанию — все
+        setSelSup(
+          lockedSources.current
+            ? new Set(lockedSources.current)
+            : new Set(cols.map((s) => s.email))
+        );
       })
       .catch(() => {
-        setSuppliers([{ email: "CL", date: "наш прайс", offers: "" }]);
-        setSelSup(new Set(["CL"]));
+        const cols = [{ email: "CL", date: "наш прайс", offers: "" }];
+        setSuppliers(cols);
+        setSelSup(lockedSources.current ? new Set(lockedSources.current) : new Set(["CL"]));
       });
     return () => clearInterval(poll.current);
   }, []);
+
+  // В задании фильтр состоит только из прайсов, выбранных до старта.
+  // Старое задание без списка по-прежнему фильтрует все источники.
+  const filterSuppliers = (() => {
+    const picked = Array.isArray(job?.sources) ? job.sources.filter(Boolean) : [];
+    if (!picked.length) return suppliers;
+    const byEmail = new Map(suppliers.map((s) => [s.email, s]));
+    return picked.map(
+      (email) => byEmail.get(email) || { email, date: "", offers: "" }
+    );
+  })();
 
   const toggleSup = (email) =>
     setSelSup((s) => {
       // Отмечены все и кликнули по одному — изолируем его (снимаем остальные).
       // Дальше — обычный toggle; вернуть всё можно кнопкой «Все».
-      if (s.size === suppliers.length) return new Set([email]);
+      if (s.size === filterSuppliers.length && filterSuppliers.length > 0) {
+        return new Set([email]);
+      }
       const next = new Set(s);
       next.has(email) ? next.delete(email) : next.add(email);
       return next;
@@ -156,10 +177,14 @@ export default function MatchView() {
   // path — обычный прогон (связки, как раньше) или тестовый (+ сопоставление
   // по содержанию, см. MatchJob.algo) — два отдельных запуска, чтобы сравнить
   // результат, не подмешивая новое к привычному режиму.
-  const runFromGsheet = (path) => {
+  const runFromGsheet = (path, emails) => {
     setBusy(true);
     setError(null);
-    priceFetch(`/api/match/${path}`, { method: "POST" })
+    priceFetch(`/api/match/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ emails }),
+    })
       .then(async (r) => {
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.detail || `HTTP ${r.status}`);
@@ -175,11 +200,35 @@ export default function MatchView() {
       .catch((err) => setError(err.message))
       .finally(() => setBusy(false));
   };
-  const fromGsheet = () => runFromGsheet("from-gsheet");
-  const fromGsheetV2 = () => runFromGsheet("from-gsheet-v2");
+  const askGsheet = (path) => {
+    setRunSup(new Set(suppliers.map((s) => s.email)));
+    setGsheetAsk(path);
+  };
+  const toggleRunSup = (email) =>
+    setRunSup((s) => {
+      if (s.size === suppliers.length && suppliers.length > 0) return new Set([email]);
+      const next = new Set(s);
+      next.has(email) ? next.delete(email) : next.add(email);
+      return next;
+    });
+  const confirmGsheet = () => {
+    const path = gsheetAsk;
+    const emails = [...runSup];
+    if (!path || !emails.length) return;
+    setGsheetAsk(null);
+    runFromGsheet(path, emails);
+  };
 
   // --- review ---
   const openReview = (j) => {
+    const picked = Array.isArray(j.sources) ? j.sources.filter(Boolean) : [];
+    if (picked.length) {
+      lockedSources.current = picked;
+      setSelSup(new Set(picked));
+    } else {
+      lockedSources.current = null;
+      setSelSup(new Set(suppliers.map((s) => s.email)));
+    }
     setJob(j);
     setStage("review");
     clearInterval(poll.current);
@@ -373,7 +422,7 @@ export default function MatchView() {
           <button
             className="btn-primary match-intro-btn"
             disabled={busy || !authorized}
-            onClick={fromGsheet}
+            onClick={() => askGsheet("from-gsheet")}
             title={
               authorized
                 ? "Лист «Этап 1. CL parsing»: заказчик + исходник → CL и прайсы поставщиков"
@@ -385,7 +434,7 @@ export default function MatchView() {
           <button
             className="btn-ghost match-intro-btn"
             disabled={busy || !authorized}
-            onClick={fromGsheetV2}
+            onClick={() => askGsheet("from-gsheet-v2")}
             title="Тот же лист, но отдельным заданием — со ВТОРЫМ сопоставлением
 (доп. авто-подбор по содержанию поверх связок). Не влияет на обычный
 прогон — для сравнения результата."
@@ -394,6 +443,71 @@ export default function MatchView() {
           </button>
         </div>
         {error && <div className="status error">Ошибка: {error}</div>}
+        {gsheetAsk && (
+          <div className="cp-overlay" onClick={() => !busy && setGsheetAsk(null)}>
+            <div
+              className="cp-modal match-sources-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 className="cp-modal-title">По каким прайсам искать</h3>
+              <p className="muted">
+                Сопоставление пройдёт только по отмеченным. В задании фильтр
+                будет из этих же прайсов.
+              </p>
+              <p className="muted small">
+                Когда отмечены все, клик по одному оставляет только его.
+              </p>
+              <div className="dd-actions">
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => setRunSup(new Set(suppliers.map((s) => s.email)))}
+                >
+                  Все
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => setRunSup(new Set())}
+                >
+                  Снять
+                </button>
+              </div>
+              <div className="match-sources-list">
+                {suppliers.map((s) => (
+                  <label key={s.email} className="dd-item">
+                    <input
+                      type="checkbox"
+                      checked={runSup.has(s.email)}
+                      onChange={() => toggleRunSup(s.email)}
+                    />
+                    <span>
+                      {s.email}
+                      <span className="muted"> · {s.date} · {s.offers}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <div className="cp-modal-actions">
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => setGsheetAsk(null)}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={busy || runSup.size === 0}
+                  onClick={confirmGsheet}
+                >
+                  Начать · {runSup.size}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {jobs.length > 0 && (
           <>
             <div className="jobs-head">
@@ -514,7 +628,7 @@ export default function MatchView() {
         const decided = prog ? prog.decided : job.decided_count;
         const auto = prog ? prog.auto : job.auto_count;
         const pct = total ? Math.round((decided / total) * 100) : 0;
-        const filtered = prog && selSup.size !== suppliers.length;
+        const filtered = prog && selSup.size !== filterSuppliers.length;
         return (
           <div className="progress">
             <div className="bar" style={{ width: `${pct}%` }} />
@@ -538,7 +652,7 @@ export default function MatchView() {
         ))}
       </div>
 
-      {suppliers.length > 0 && (
+      {filterSuppliers.length > 0 && (
         <div className="sup-filter">
           <span className="muted">Фильтр по источникам:</span>
           <div className="dropdown" ref={supRef}>
@@ -547,7 +661,7 @@ export default function MatchView() {
               className="btn-ghost"
               onClick={() => setSupOpen((o) => !o)}
             >
-              показано {selSup.size}/{suppliers.length} ▾
+              показано {selSup.size}/{filterSuppliers.length} ▾
             </button>
             {supOpen && (
               <div className="dropdown-panel">
@@ -556,7 +670,9 @@ export default function MatchView() {
                   <button
                     type="button"
                     className="btn-ghost"
-                    onClick={() => setSelSup(new Set(suppliers.map((s) => s.email)))}
+                    onClick={() =>
+                      setSelSup(new Set(filterSuppliers.map((s) => s.email)))
+                    }
                   >
                     Все
                   </button>
@@ -568,7 +684,7 @@ export default function MatchView() {
                     Снять
                   </button>
                 </div>
-                {suppliers.map((s) => (
+                {filterSuppliers.map((s) => (
                   <label key={s.email} className="dd-item">
                     <input
                       type="checkbox"
